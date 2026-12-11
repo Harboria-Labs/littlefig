@@ -228,7 +228,9 @@ class FigTrainer:
             batch_size=self.config.batch_size,
             shuffle=True,
             collate_fn=collate_packed,
-            drop_last=True,
+            # Keep the final partial batch: engineering datasets may intentionally
+            # be small, and dropping it can produce zero training steps.
+            drop_last=False,
         )
     
     def load_ember_dataset(
