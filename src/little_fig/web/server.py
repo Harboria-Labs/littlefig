@@ -16,12 +16,12 @@ Endpoints:
   POST /api/upload              — file upload
 """
 
-import os, sys, json, time, asyncio, uuid, platform, collections, subprocess, threading
+import os, sys, json, time, asyncio, uuid, platform, collections, subprocess, threading, hmac
 from pathlib import Path
 from typing import Optional
 from datetime import datetime
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, UploadFile, File, HTTPException, Query
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, UploadFile, File, HTTPException, Query, Header
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
@@ -53,6 +53,16 @@ def _log(msg: str):
     line = f"[{ts}] {msg}"
     _log_buffer.append(line)
     print(line, flush=True)
+
+
+def _authorize_studio(authorization: Optional[str] = None):
+    """Optional bearer-token protection for Outerflow's training controls."""
+    expected = os.environ.get("LITTLE_FIG_STUDIO_TOKEN", "").strip()
+    if not expected:
+        return
+    supplied = (authorization or "").removeprefix("Bearer ").strip()
+    if not hmac.compare_digest(supplied, expected):
+        raise HTTPException(401, "Invalid or missing Little Fig studio token")
 
 
 def _get_hw():
@@ -365,14 +375,16 @@ def _training_snapshot():
 
 
 @app.get("/api/logs")
-async def get_logs(tail: int = Query(default=100, ge=1, le=500)):
+async def get_logs(tail: int = Query(default=100, ge=1, le=500), authorization: Optional[str] = Header(default=None)):
+    _authorize_studio(authorization)
     """Return recent engine logs for an external studio UI."""
     return {"logs": list(_log_buffer)[-tail:], "count": len(_log_buffer)}
 
 
 @app.post("/api/train/start")
-async def start_training(body: dict):
+async def start_training(body: dict, authorization: Optional[str] = Header(default=None)):
     """Start a Little Fig training run in a background thread."""
+    _authorize_studio(authorization)
     global _training, _train_thread, _training_state
     if _training:
         raise HTTPException(409, "Training already in progress")
@@ -499,12 +511,14 @@ async def start_training(body: dict):
 
 
 @app.get("/api/train/status")
-async def train_status():
+async def train_status(authorization: Optional[str] = Header(default=None)):
+    _authorize_studio(authorization)
     return _training_snapshot()
 
 
 @app.post("/api/train/stop")
-async def stop_training():
+async def stop_training(authorization: Optional[str] = Header(default=None)):
+    _authorize_studio(authorization)
     # There is no cooperative cancellation hook in FigTrainer yet.
     if _training:
         raise HTTPException(501, "Training cancellation is not yet supported.")
@@ -1157,7 +1171,8 @@ async def model_vs_model(body: dict):
 # ── Upload ────────────────────────────────────────────────────────────────────
 
 @app.post("/api/upload")
-async def upload_file(file: UploadFile = File(...)):
+async def upload_file(file: UploadFile = File(...), authorization: Optional[str] = Header(default=None)):
+    _authorize_studio(authorization)
     name = f"{uuid.uuid4().hex[:8]}{Path(file.filename).suffix}"
     fpath = UPLOAD_DIR / name
     fpath.write_bytes(await file.read())
