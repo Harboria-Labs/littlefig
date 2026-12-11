@@ -467,12 +467,15 @@ async def start_training(body: dict, authorization: Optional[str] = Header(defau
 
             _training_state["status"] = "loading_model"
             _log("   Loading model with FigQuant and LoRA...")
+            from little_fig.engine.tier import TrainingTier
             fig_model = FigModel.from_pretrained(
                 model_id,
                 lora_r=config.lora_r,
                 lora_alpha=config.lora_alpha,
                 lora_dropout=config.lora_dropout,
-                tier=config.training_tier,
+                # FigModel needs a concrete adapter-loading tier. The trainer
+                # separately performs automatic tier selection when requested.
+                tier=config.training_tier or TrainingTier.STREAMING_LORA,
             )
 
             trainer = FigTrainer(fig_model, config)
