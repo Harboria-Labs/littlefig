@@ -230,3 +230,62 @@ This repository contains components under different licenses. See [NOTICE.md](NO
 | All papers (`paper/`) | CC BY 4.0 |
 
 See [`NOTICE.md`](NOTICE.md) for the full license map and [`COMMERCIAL_LICENSE.md`](COMMERCIAL_LICENSE.md) for commercial licensing information.
+
+
+## Outerflow Model Development Integration
+
+Little Fig can expose its Fig Engine training controls to the existing Outerflow studio.
+Outerflow remains the user-facing engineering studio; Little Fig remains the independent
+research/training engine. This integration adds API observability and configuration without
+creating another frontend application.
+
+### Start the Little Fig engine
+
+Install the training extras in the Python environment that will run the model:
+
+```bash
+pip install -e ".[train]"
+little_fig
+```
+
+The API listens on `http://127.0.0.1:8888` by default. The Outerflow Model Development
+workspace connects to that address. The engine process must remain running during a
+training run.
+
+### Optional studio API token
+
+For a trusted local machine, the token can be left unset. When the API is reachable from
+another machine or through a tunnel, configure a token before starting Little Fig:
+
+```bash
+# Linux / macOS
+export LITTLE_FIG_STUDIO_TOKEN="replace-with-a-long-random-secret"
+little_fig
+```
+
+PowerShell:
+
+```powershell
+$env:LITTLE_FIG_STUDIO_TOKEN = "replace-with-a-long-random-secret"
+little_fig
+```
+
+Enter the same token in Outerflow's **Studio access token** field. Training start/status,
+logs and file-upload routes enforce the token when it is configured. Do not expose the
+service publicly without network controls and a strong token.
+
+### API endpoints used by Outerflow
+
+- `GET /api/health` — engine version and hardware telemetry.
+- `POST /api/upload` — upload a local JSON/JSONL dataset to the engine host.
+- `POST /api/train/start` — start a Fig Engine run in a background worker.
+- `GET /api/train/status` — retrieve the current run state, output path and failure detail.
+- `GET /api/logs?tail=150` — retrieve recent engine output.
+
+The training endpoint accepts Fig Engine tier, LoRA, sequence-length, optimizer,
+activation-checkpointing, packing, memory-mode and FigPipeline settings. Adapter and
+checkpoint artifacts are written to the configured output directory.
+
+The chat-message dataset path applies assistant-only loss masking: it uses a chat-template
+assistant mask when available and falls back to tokenizer offsets. Examples with no
+assistant response tokens are rejected instead of silently training on user prompts.
