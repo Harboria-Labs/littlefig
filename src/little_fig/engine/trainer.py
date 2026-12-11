@@ -372,7 +372,7 @@ class FigTrainer:
                     truncation=True,
                     max_length=max_length,
                 )
-                if isinstance(candidate, dict) and "input_ids" in candidate:
+                if candidate is not None and hasattr(candidate, "get") and "input_ids" in candidate:
                     candidate_mask = candidate.get("assistant_masks")
                     if candidate_mask is None:
                         candidate_mask = candidate.get("assistant_mask")
