@@ -84,13 +84,17 @@ This repository is part of the **Harboria Labs AI Memory Stack** — a four-part
 
 ---
 
-## Reusable Google Colab Training Workspace
+## Reusable Google Colab Runtime
 
-The repository's reusable Colab notebook is the recommended hosted entry point for running Fig Engine training on Colab GPUs or CPU runtimes:
+The repository's reusable Colab notebook is a **runtime launcher only**:
 
 **[Open Little Fig in Google Colab](https://colab.research.google.com/github/Harboria-Labs/littlefig/blob/main/Little_Fig_Colab.ipynb)**
 
-The notebook mounts Google Drive for persistent datasets, Hugging Face caches, logs, and adapter/checkpoint outputs; installs the current repository without replacing Colab's PyTorch build; starts the FastAPI training service; and supports local JSON/JSONL or Hugging Face datasets. It also includes an optional token-protected gateway for the existing Outerflow Model Development workspace.
+It mounts Google Drive for persistent model caches, uploaded files, chat history and checkpoints, installs the current Little Fig package without replacing Colab's PyTorch build, starts the FastAPI server and opens the existing Little Fig web UI. It can optionally expose a restricted, token-protected connection to the existing Outerflow Model Development workspace.
+
+The notebook does not contain model IDs, datasets, project-specific settings or training hyperparameters. Configure training in **Little Fig → Fine-tuning Studio** or **Outerflow → Model Development**. FiberDraft-specific source ingestion, evidence normalization, dataset preparation, project splits and engineering evaluation belong in the FiberDraft application.
+
+Colab runtimes and Quick Tunnels are temporary. Google Drive artifacts persist, but the engine process and tunnel must be restarted in a new runtime.
 
 ## Quick Start
 
