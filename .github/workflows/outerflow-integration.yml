@@ -1,0 +1,24 @@
+name: Little Fig integration checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install CPU PyTorch
+        run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Install Little Fig training dependencies
+        run: pip install -e ".[train]" pytest
+      - name: Compile Python package
+        run: python -m compileall -q src/little_fig
+      - name: Run Outerflow integration regression tests
+        run: python -m pytest -q tests/test_outerflow_integration.py

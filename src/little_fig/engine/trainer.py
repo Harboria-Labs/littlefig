@@ -228,7 +228,9 @@ class FigTrainer:
             batch_size=self.config.batch_size,
             shuffle=True,
             collate_fn=collate_packed,
-            drop_last=True,
+            # Keep the final partial batch: engineering datasets may intentionally
+            # be small, and dropping it can produce zero training steps.
+            drop_last=False,
         )
     
     def load_ember_dataset(
@@ -345,25 +347,105 @@ class FigTrainer:
             )
     
     def _tokenize_messages(self, examples, tokenizer, max_length):
-        """Tokenize ChatML / messages format."""
+        """Tokenize chat messages while supervising assistant content only.
+
+        Prefer the tokenizer's native assistant-token mask. When the chat template
+        does not expose one, use fast-tokenizer character offsets to mask every
+        assistant message body. This prevents SFT from learning to reproduce the
+        user/system prompt as if it were the desired answer.
+        """
         tokenized = []
         for ex in examples:
             messages = ex["messages"]
+            enc = None
+            assistant_mask = None
+
+            # Newer Transformers tokenizers can return a generation/assistant mask
+            # when the chat template marks assistant spans with {% generation %}.
             try:
-                text = tokenizer.apply_chat_template(
-                    messages, tokenize=False, add_generation_prompt=False
+                candidate = tokenizer.apply_chat_template(
+                    messages,
+                    tokenize=True,
+                    add_generation_prompt=False,
+                    return_dict=True,
+                    return_assistant_tokens_mask=True,
+                    truncation=True,
+                    max_length=max_length,
                 )
+                if candidate is not None and hasattr(candidate, "get") and "input_ids" in candidate:
+                    candidate_mask = candidate.get("assistant_masks")
+                    if candidate_mask is None:
+                        candidate_mask = candidate.get("assistant_mask")
+                    if candidate_mask is not None and len(candidate_mask) == len(candidate["input_ids"]):
+                        if any(bool(value) for value in candidate_mask):
+                            enc = candidate
+                            assistant_mask = candidate_mask
             except Exception:
-                # Fallback: concatenate messages
-                text = ""
-                for msg in messages:
-                    text += f"{msg['role']}: {msg['content']}\n"
-            
-            enc = tokenizer(text, truncation=True, max_length=max_length)
-            tokenized.append({
-                "input_ids": enc["input_ids"],
-                "labels": enc["input_ids"].copy(),
-            })
+                # Fall through to offset-based masking for templates without masks.
+                pass
+
+            if enc is None:
+                try:
+                    text = tokenizer.apply_chat_template(
+                        messages, tokenize=False, add_generation_prompt=False
+                    )
+                except Exception:
+                    # Plain-text fallback for tokenizers without chat templates.
+                    text = "".join(
+                        f"{msg.get('role', 'user')}: {msg.get('content', '')}\n"
+                        for msg in messages
+                    )
+
+                spans = []
+                cursor = 0
+                for message in messages:
+                    content = message.get("content", "")
+                    if not isinstance(content, str) or not content:
+                        continue
+                    start = text.find(content, cursor)
+                    if start < 0:
+                        continue
+                    end = start + len(content)
+                    if message.get("role") == "assistant":
+                        spans.append((start, end))
+                    cursor = end
+
+                try:
+                    enc = tokenizer(
+                        text,
+                        truncation=True,
+                        max_length=max_length,
+                        return_offsets_mapping=True,
+                    )
+                except Exception as e:
+                    raise ValueError(
+                        "Cannot safely tokenize chat messages: tokenizer must provide "
+                        "assistant token masks or offset mappings."
+                    ) from e
+
+                offsets = enc.get("offset_mapping")
+                if offsets is None:
+                    raise ValueError(
+                        "Cannot safely tokenize chat messages: no assistant mask or offset mapping returned."
+                    )
+                assistant_mask = [
+                    bool(end > start and any(start < span_end and end > span_start
+                                              for span_start, span_end in spans))
+                    for start, end in offsets
+                ]
+
+            input_ids = list(enc["input_ids"])
+            labels = [
+                token_id if assistant_mask[index] else -100
+                for index, token_id in enumerate(input_ids)
+            ]
+            if not any(label != -100 for label in labels):
+                raise ValueError(
+                    "No assistant response tokens were found in this chat example. "
+                    "Check message roles/content and the tokenizer chat template."
+                )
+
+            tokenized.append({"input_ids": input_ids, "labels": labels})
         return tokenized
     
     def _tokenize_instruction(self, examples, tokenizer, max_length):

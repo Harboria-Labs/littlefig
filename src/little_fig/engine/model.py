@@ -32,17 +32,34 @@ ARCH_TARGET_MODULES = {
     "phi": ["q_proj", "k_proj", "v_proj", "dense", "fc1", "fc2"],
     "mistral": ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"],
     "qwen2": ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"],
+    # Qwen3.5 alternates Gated DeltaNet blocks and full-attention blocks.
+    # Cover both attention families and the shared MLP projections.
+    "qwen3_5": [
+        "q_proj", "k_proj", "v_proj", "o_proj",
+        "in_proj_qkv", "in_proj_z", "in_proj_b", "in_proj_a", "out_proj",
+        "gate_proj", "up_proj", "down_proj",
+    ],
     "default": ["q_proj", "k_proj", "v_proj", "o_proj"],
 }
 
 
 def _detect_arch(model_name: str) -> str:
-    """Detect model architecture from name."""
-    name_lower = model_name.lower()
+    """Detect architecture from a model identifier (best-effort fallback)."""
+    name_lower = model_name.lower().replace("-", "_")
+    if "qwen3.5" in model_name.lower() or "qwen3_5" in name_lower:
+        return "qwen3_5"
     for arch in ARCH_TARGET_MODULES:
         if arch in name_lower:
             return arch
     return "default"
+
+
+def _resolve_arch(model_name: str, hf_config=None) -> str:
+    """Prefer the Hugging Face config's model_type over model-name guessing."""
+    model_type = str(getattr(hf_config, "model_type", "") or "").lower()
+    if model_type in ARCH_TARGET_MODULES:
+        return model_type
+    return _detect_arch(model_name)
 
 
 def _get_cache_dir(model_name: str) -> str:
@@ -165,8 +182,12 @@ class FigModel(nn.Module):
         fig.lora_alpha = lora_alpha
         fig.tier = tier
         
-        # Detect architecture
-        arch = _detect_arch(model_name)
+        # Prefer architecture metadata from the Hub config over model-name guessing.
+        try:
+            hf_config = AutoConfig.from_pretrained(model_name)
+        except Exception:
+            hf_config = None
+        arch = _resolve_arch(model_name, hf_config)
         if target_modules is None:
             target_modules = ARCH_TARGET_MODULES.get(arch, ARCH_TARGET_MODULES["default"])
         
@@ -212,6 +233,8 @@ class FigModel(nn.Module):
             "torch_dtype": torch.float32,
             "low_cpu_mem_usage": True,
         }
+        if hf_config is not None:
+            load_kwargs["config"] = hf_config
         try:
             load_kwargs["device_map"] = "cpu"
             orig_model = AutoModelForCausalLM.from_pretrained(model_name, **load_kwargs)

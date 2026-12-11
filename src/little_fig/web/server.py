@@ -16,12 +16,12 @@ Endpoints:
   POST /api/upload              — file upload
 """
 
-import os, sys, json, time, asyncio, uuid, platform, collections, subprocess, threading
+import os, sys, json, time, asyncio, uuid, platform, collections, subprocess, threading, hmac
 from pathlib import Path
 from typing import Optional
 from datetime import datetime
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, UploadFile, File, HTTPException, Query
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, UploadFile, File, HTTPException, Query, Header
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
@@ -34,6 +34,13 @@ _model_id = None
 _hw = None
 _loading = False
 _log_buffer = collections.deque(maxlen=500)
+_training = False
+_train_thread = None
+_training_state = {
+    "status": "idle", "run_id": None, "project_name": None,
+    "model_id": None, "dataset": None, "output_dir": None,
+    "started_at": None, "finished_at": None, "error": None,
+}
 
 UPLOAD_DIR = Path(os.getcwd()) / ".fig_uploads"
 CHATS_DIR = Path(os.getcwd()) / ".fig_chats"
@@ -46,6 +53,16 @@ def _log(msg: str):
     line = f"[{ts}] {msg}"
     _log_buffer.append(line)
     print(line, flush=True)
+
+
+def _authorize_studio(authorization: Optional[str] = None):
+    """Optional bearer-token protection for Outerflow's training controls."""
+    expected = os.environ.get("LITTLE_FIG_STUDIO_TOKEN", "").strip()
+    if not expected:
+        return
+    supplied = (authorization or "").removeprefix("Bearer ").strip()
+    if not hmac.compare_digest(supplied, expected):
+        raise HTTPException(401, "Invalid or missing Little Fig studio token")
 
 
 def _get_hw():
@@ -161,7 +178,7 @@ async def browse_files(path: str = Query(default=".")):
                 try:
                     is_dir = item.is_dir()
                     ext = item.suffix.lower()
-                    is_model = ext in {'.gguf','.safetensors','.bin','.pt','.pth','.json','.yaml','.yml','.txt'}
+                    is_model = ext in {'.gguf','.safetensors','.bin','.pt','.pth','.json','.jsonl','.yaml','.yml','.txt'}
                     if is_dir or is_model:
                         size = item.stat().st_size if not is_dir else 0
                         entries.append({"name":item.name,"path":str(item),"is_dir":is_dir,
@@ -353,94 +370,162 @@ async def list_checkpoints():
 
 # ── Training ──────────────────────────────────────────────────────────────────
 
-_training = False
-_train_thread = None
+def _training_snapshot():
+    return {"training": _training, **_training_state}
+
+
+@app.get("/api/logs")
+async def get_logs(tail: int = Query(default=100, ge=1, le=500), authorization: Optional[str] = Header(default=None)):
+    _authorize_studio(authorization)
+    """Return recent engine logs for an external studio UI."""
+    return {"logs": list(_log_buffer)[-tail:], "count": len(_log_buffer)}
+
 
 @app.post("/api/train/start")
-async def start_training(body: dict):
-    """Start a training run in a background thread."""
-    global _training, _train_thread
+async def start_training(body: dict, authorization: Optional[str] = Header(default=None)):
+    """Start a Little Fig training run in a background thread."""
+    _authorize_studio(authorization)
+    global _training, _train_thread, _training_state
     if _training:
         raise HTTPException(409, "Training already in progress")
 
-    model_id = body.get("model_id", "").strip()
+    model_id = str(body.get("model_id", "")).strip()
     if not model_id:
         raise HTTPException(400, "model_id required")
 
+    dataset = str(body.get("dataset", "")).strip()
+    local_file = str(body.get("local_file", "")).strip()
+    if not dataset and not local_file and not body.get("ember_mode", False):
+        raise HTTPException(400, "Choose a local dataset file or a Hugging Face dataset ID")
+
+    if local_file:
+        dataset_path = Path(local_file).expanduser().resolve()
+        if not dataset_path.is_file():
+            raise HTTPException(400, f"Dataset file does not exist: {dataset_path}")
+        if dataset_path.suffix.lower() not in {".json", ".jsonl"}:
+            raise HTTPException(400, "Local training datasets must be .json or .jsonl")
+        local_file = str(dataset_path)
+
+    project_name = str(body.get("project_name", "Untitled project")).strip()[:120]
+    output_dir = str(body.get("output_dir", "")).strip()
+    if not output_dir:
+        slug = "".join(ch.lower() if ch.isalnum() else "-" for ch in project_name).strip("-") or "training"
+        output_dir = str(Path("./checkpoints") / slug / datetime.now().strftime("%Y%m%d_%H%M%S"))
+
+    run_id = uuid.uuid4().hex[:12]
     _training = True
-    _log(f"🏋️ Starting training: {model_id}")
+    _training_state = {
+        "status": "starting", "run_id": run_id, "project_name": project_name,
+        "model_id": model_id, "dataset": local_file or dataset,
+        "output_dir": output_dir, "started_at": datetime.now().isoformat(),
+        "finished_at": None, "error": None,
+    }
+    _log(f"🏋️ Starting Little Fig run {run_id}: {model_id}")
+    _log(f"   Project: {project_name}")
+    _log(f"   Dataset: {local_file or dataset}")
+    _log(f"   Output: {output_dir}")
 
     def _run():
-        global _training
+        global _training, _training_state
         try:
             from little_fig.engine.model import FigModel
             from little_fig.engine.trainer import FigTrainer, FigTrainingConfig
 
-            tier = body.get("tier", "auto")
-            ember = body.get("ember_mode", False)
-            dataset = body.get("dataset", "").strip()
-            local_file = body.get("local_file", "").strip()
+            tier = str(body.get("tier", "streaming_lora"))
+            if tier not in {"auto", "streaming_lora", "lisa", "mezo", "lomo"}:
+                raise ValueError(f"Unsupported training tier: {tier}")
 
             config = FigTrainingConfig(
                 tier=None if tier == "auto" else tier,
                 num_epochs=int(body.get("epochs", 3)),
                 batch_size=int(body.get("batch_size", 1)),
-                learning_rate=float(body.get("learning_rate", "2e-4")),
-                max_seq_length=int(body.get("max_seq_length", 512)),
+                gradient_accumulation_steps=int(body.get("gradient_accumulation_steps", 1)),
+                learning_rate=float(body.get("learning_rate", 1e-4)),
+                max_seq_length=int(body.get("max_seq_length", 4096)),
                 lora_r=int(body.get("lora_r", 16)),
                 lora_alpha=int(body.get("lora_alpha", 32)),
+                lora_dropout=float(body.get("lora_dropout", 0.05)),
+                weight_decay=float(body.get("weight_decay", 0.01)),
+                logging_steps=int(body.get("logging_steps", 1)),
+                save_steps=int(body.get("save_steps", 100)),
+                use_packing=bool(body.get("use_packing", False)),
+                activation_checkpointing=bool(body.get("activation_checkpointing", True)),
+                memory_mode=str(body.get("memory_mode", "fast")),
+                use_pipeline=bool(body.get("use_pipeline", True)),
+                output_dir=output_dir,
             )
+            if config.num_epochs < 1 or config.batch_size < 1 or config.gradient_accumulation_steps < 1:
+                raise ValueError("Epochs, batch size and gradient accumulation must be at least 1")
+            if config.max_seq_length < 128 or config.max_seq_length > 32768:
+                raise ValueError("Sequence length must be between 128 and 32768")
+            if config.lora_r < 1 or config.lora_alpha < 1:
+                raise ValueError("LoRA rank and alpha must be at least 1")
+            if config.learning_rate <= 0:
+                raise ValueError("Learning rate must be positive")
+            if config.memory_mode not in {"fast", "figcache", "lowram"}:
+                raise ValueError("memory_mode must be fast, figcache or lowram")
 
-            _log(f"   Loading model with FigQuant...")
+            _training_state["status"] = "loading_model"
+            _log("   Loading model with FigQuant and LoRA...")
+            from little_fig.engine.tier import TrainingTier
             fig_model = FigModel.from_pretrained(
                 model_id,
                 lora_r=config.lora_r,
                 lora_alpha=config.lora_alpha,
-                ember_mode=ember,
+                lora_dropout=config.lora_dropout,
+                # FigModel needs a concrete adapter-loading tier. The trainer
+                # separately performs automatic tier selection when requested.
+                tier=config.training_tier or TrainingTier.STREAMING_LORA,
             )
 
             trainer = FigTrainer(fig_model, config)
-
-            if ember:
+            _training_state["status"] = "loading_dataset"
+            if bool(body.get("ember_mode", False)):
                 n = int(body.get("ember_examples", 500))
                 _log(f"   Loading Ember dataset ({n} examples)...")
                 trainer.load_ember_dataset(n_examples=n)
             elif local_file:
                 _log(f"   Loading local dataset: {local_file}")
                 trainer.load_dataset(local_file)
-            elif dataset:
-                _log(f"   Loading HF dataset: {dataset}")
-                trainer.load_dataset(dataset)
             else:
-                _log("✗ No dataset specified")
-                _training = False
-                return
+                _log(f"   Loading Hugging Face dataset: {dataset}")
+                trainer.load_dataset(dataset)
 
+            if trainer.dataloader is None or len(trainer.dataloader) == 0:
+                raise ValueError("Dataset produced zero training batches. Check dataset size, batch size and drop_last behavior.")
+
+            _training_state["status"] = "training"
             _log("   Training started...")
             trainer.train()
-            _log("✓ Training complete!")
+            _training_state["status"] = "completed"
+            _log(f"✓ Training complete. Adapter/checkpoints: {output_dir}")
 
         except Exception as e:
-            _log(f"✗ Training error: {e}")
+            _training_state["status"] = "failed"
+            _training_state["error"] = str(e)
+            _log(f"✗ Training error: {type(e).__name__}: {e}")
         finally:
             _training = False
+            _training_state["finished_at"] = datetime.now().isoformat()
 
     _train_thread = threading.Thread(target=_run, daemon=True)
     _train_thread.start()
-    return {"status": "started", "model_id": model_id}
+    return {"status": "started", "run_id": run_id, "model_id": model_id, "output_dir": output_dir}
 
 
 @app.get("/api/train/status")
-async def train_status():
-    return {"training": _training}
+async def train_status(authorization: Optional[str] = Header(default=None)):
+    _authorize_studio(authorization)
+    return _training_snapshot()
 
 
 @app.post("/api/train/stop")
-async def stop_training():
-    global _training
-    _training = False
-    _log("⚠ Training stop requested")
-    return {"status": "stop_requested"}
+async def stop_training(authorization: Optional[str] = Header(default=None)):
+    _authorize_studio(authorization)
+    # There is no cooperative cancellation hook in FigTrainer yet.
+    if _training:
+        raise HTTPException(501, "Training cancellation is not yet supported.")
+    return {"status": "idle"}
 
 
 # ── Benchmarks ────────────────────────────────────────────────────────────────
@@ -1089,7 +1174,8 @@ async def model_vs_model(body: dict):
 # ── Upload ────────────────────────────────────────────────────────────────────
 
 @app.post("/api/upload")
-async def upload_file(file: UploadFile = File(...)):
+async def upload_file(file: UploadFile = File(...), authorization: Optional[str] = Header(default=None)):
+    _authorize_studio(authorization)
     name = f"{uuid.uuid4().hex[:8]}{Path(file.filename).suffix}"
     fpath = UPLOAD_DIR / name
     fpath.write_bytes(await file.read())
