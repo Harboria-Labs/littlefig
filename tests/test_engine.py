@@ -349,6 +349,66 @@ def test_full_pipeline_gpt2():
         shutil.rmtree(tmpdir)
 
 
+def test_qwen35_and_assistant_only_chat_masking():
+    """Regression coverage for Qwen3.5 module selection and chat SFT labels."""
+    from types import SimpleNamespace
+    from little_fig.engine.model import ARCH_TARGET_MODULES, _resolve_arch
+    from little_fig.engine.trainer import FigTrainer
+
+    required = {
+        "q_proj", "k_proj", "v_proj", "o_proj",
+        "in_proj_qkv", "in_proj_z", "in_proj_b", "in_proj_a", "out_proj",
+        "gate_proj", "up_proj", "down_proj",
+    }
+    assert required.issubset(set(ARCH_TARGET_MODULES["qwen3_5"]))
+    assert _resolve_arch("huihui-ai/Huihui-Qwen3.5-0.8B-abliterated") == "qwen3_5"
+    assert _resolve_arch("custom-model", SimpleNamespace(model_type="qwen3_5")) == "qwen3_5"
+
+    class OffsetTokenizer:
+        def apply_chat_template(self, messages, tokenize=False, add_generation_prompt=False, **kwargs):
+            if tokenize:
+                raise TypeError("assistant masks unavailable in test tokenizer")
+            rendered = "".join(
+                f"<{message['role']}>{message['content']}</{message['role']}>"
+                for message in messages
+            )
+            return rendered + ("<assistant>" if add_generation_prompt else "")
+
+        def __call__(self, text, truncation=True, max_length=None, return_offsets_mapping=False):
+            text = text[:max_length] if max_length else text
+            result = {"input_ids": [ord(char) for char in text]}
+            if return_offsets_mapping:
+                result["offset_mapping"] = [(i, i + 1) for i in range(len(text))]
+            return result
+
+    trainer = object.__new__(FigTrainer)
+    messages = [
+        {"role": "system", "content": "You are an OSP engineering assistant."},
+        {"role": "user", "content": "Find the route endpoints."},
+        {"role": "assistant", "content": '{"origin":"T2778","destination":"T2678"}'},
+    ]
+    encoded = trainer._tokenize_messages([{"messages": messages}], OffsetTokenizer(), 2048)[0]
+    supervised = "".join(
+        chr(token) for token, label in zip(encoded["input_ids"], encoded["labels"])
+        if label != -100
+    )
+    assert supervised == messages[-1]["content"]
+    assert len(encoded["input_ids"]) == len(encoded["labels"])
+
+    try:
+        trainer._tokenize_messages(
+            [{"messages": [{"role": "user", "content": "No answer is present."}]}],
+            OffsetTokenizer(),
+            512,
+        )
+    except ValueError as exc:
+        assert "No assistant response tokens" in str(exc)
+    else:
+        raise AssertionError("Expected prompt-only chat example to be rejected")
+
+    test_passed("Qwen3.5 hybrid targets + assistant-only chat labels")
+
+
 def run_all_tests():
     print("🍐 Fig Engine — Test Suite")
     print("=" * 60)
@@ -365,6 +425,7 @@ def run_all_tests():
         test_mezo_optimizer,
         test_lomo_optimizer,
         test_sequence_packing,
+        test_qwen35_and_assistant_only_chat_masking,
         test_full_pipeline_gpt2,
     ]
     
