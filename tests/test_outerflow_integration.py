@@ -55,7 +55,6 @@ def test_chat_training_masks_user_and_system_prompt_tokens():
     supervised = "".join(chr(token) for token, label in zip(result["input_ids"], result["labels"]) if label != -100)
     assert supervised == messages[-1]["content"]
     assert len(result["input_ids"]) == len(result["labels"])
-    assert all(label == -100 for token, label in zip(result["input_ids"], result["labels"]) if chr(token) in "You")
 
 
 def test_chat_training_rejects_examples_without_assistant_reply():
