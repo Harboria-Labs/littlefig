@@ -84,6 +84,14 @@ This repository is part of the **Harboria Labs AI Memory Stack** — a four-part
 
 ---
 
+## Reusable Google Colab Training Workspace
+
+The repository's reusable Colab notebook is the recommended hosted entry point for running Fig Engine training on Colab GPUs or CPU runtimes:
+
+**[Open Little Fig in Google Colab](https://colab.research.google.com/github/Harboria-Labs/littlefig/blob/main/Little_Fig_Colab.ipynb)**
+
+The notebook mounts Google Drive for persistent datasets, Hugging Face caches, logs, and adapter/checkpoint outputs; installs the current repository without replacing Colab's PyTorch build; starts the FastAPI training service; and supports local JSON/JSONL or Hugging Face datasets. It also includes an optional token-protected gateway for the existing Outerflow Model Development workspace.
+
 ## Quick Start
 
 ### Install
