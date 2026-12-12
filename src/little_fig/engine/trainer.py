@@ -392,7 +392,7 @@ class FigTrainer:
                 except Exception:
                     # Plain-text fallback for tokenizers without chat templates.
                     text = "".join(
-                        f"{msg.get('role', 'user')}: {msg.get('content', '')}\\n"
+                        f"{msg.get('role', 'user')}: {msg.get('content', '')}\n"
                         for msg in messages
                     )
 
