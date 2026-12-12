@@ -169,7 +169,7 @@ Project: Sample fibre route
 Approved package: 2,500 m trench, specified cable and duct configuration
 Instruction: Generate the BoQ in FiberDraft's required format.</pre>
             <div class="text-zinc-500">Approved answer</div>
-            <pre class="whitespace-pre-wrap break-words rounded bg-black/20 p-2 text-[10px] text-emerald-300">{"boqReport":{"items":[{"itemCode":"OSP-CAB-01","description":"Fibre cable","unit":"m","quantity":"approved project quantity"}]}}</pre>
+            <pre class="whitespace-pre-wrap break-words rounded bg-black/20 p-2 text-[10px] text-emerald-300">{"boqReport":{"items":[{"itemCode":"OSP-CAB-01","description":"Fibre cable","unit":"m","quantity":2500}]}}</pre>
             <p class="text-zinc-500">The real dataset contains the full reviewed engineering inputs and outputs. This small example only shows the input → expected answer pattern.</p>
           </div>
           <p class="text-zinc-500"><strong class="text-zinc-300">Important:</strong> train only on <code>train.jsonl</code>. Keep validation and test files aside for checking the model after training.</p>
@@ -180,7 +180,7 @@ Instruction: Generate the BoQ in FiberDraft's required format.</pre>
         <div>
           <label class="text-[11px] text-zinc-500">Base Model · starting model</label>
           <input id="tr-model" class="input mt-1" placeholder="Hugging Face model ID…" value="TinyLlama/TinyLlama-1.1B-Chat-v1.0">
-          <p class="mt-1 text-[10px] leading-relaxed text-zinc-500">This is the model Little Fig will adapt. It is not your dataset. Use a Hugging Face model ID or a compatible local model path.</p>
+          <p class="mt-1 text-[10px] leading-relaxed text-zinc-500">This is the model Little Fig will adapt. It is not your dataset. The pre-filled TinyLlama ID is a general demonstration model, not a final FiberDraft model choice. Use a model that FigModel can load and that has enough context for your engineering examples.</p>
         </div>
         <div>
           <label class="text-[11px] text-zinc-500">Training Tier · how to update the model</label>
@@ -225,7 +225,7 @@ Instruction: Generate the BoQ in FiberDraft's required format.</pre>
         </div>
         <div>
           <label class="text-[11px] text-zinc-500">Max sequence length · maximum tokens per example</label>
-          <input id="tr-seq" type="number" min="128" max="32768" class="input mt-1" value="4096">
+          <input id="tr-seq" type="number" min="128" max="32768" class="input mt-1" value="2048">
           <p class="mt-1 text-[10px] text-zinc-500">Long CAD/geometry and BoQ examples need more tokens than short chat. Too small a value can cut off an answer; too large a value uses more memory. Check the log for truncation or length warnings.</p>
         </div>
         <details><summary class="text-[11px] text-zinc-500 cursor-pointer hover:text-zinc-300">Advanced: LoRA Settings</summary>
