@@ -820,6 +820,8 @@ $('#tr-file-input').onchange=async()=>{
     return;
   }
   const button=$('#tr-file-btn');
+  $('#tr-local').value='';
+  $('#tr-dataset').value='';
   button.disabled=true;button.textContent='Uploading dataset…';
   $('#tr-file-status').textContent='Copying '+file.name+' to the Little Fig server…';
   $('#tr-file-status').className='text-[10px] text-zinc-400';
