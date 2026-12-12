@@ -216,6 +216,42 @@ class FigLanguageModel:
         print(f"🍐 Loading: {model_name} ({dtype_label})")
         print(f"   Device : {'GPU (' + hw.get('gpu_name', '') + ')' if gpu else 'CPU'}")
 
+        # Qwen3.5 is natively multimodal. Its official Transformers loader uses
+        # AutoProcessor + AutoModelForMultimodalLM rather than the text-only
+        # AutoModelForCausalLM path below. Keep the processor tokenizer for
+        # Little Fig's current text-chat interface.
+        model_key = model_name.lower().replace("-", ".")
+        if "qwen3.5" in model_key or "qwen3_5" in model_name.lower():
+            try:
+                from transformers import AutoProcessor, AutoModelForMultimodalLM
+            except ImportError as exc:
+                raise RuntimeError(
+                    "Qwen3.5 loading requires a recent Transformers build with "
+                    "AutoModelForMultimodalLM. Upgrade Transformers and restart Little Fig."
+                ) from exc
+
+            processor = AutoProcessor.from_pretrained(model_name)
+            tokenizer = getattr(processor, "tokenizer", None)
+            if tokenizer is None:
+                raise RuntimeError(
+                    "The Qwen3.5 processor did not expose a tokenizer required "
+                    "by Little Fig's text-chat interface."
+                )
+
+            qwen_kwargs = {
+                "torch_dtype": dtype,
+                "low_cpu_mem_usage": True,
+                "device_map": "auto" if gpu else "cpu",
+            }
+            model = AutoModelForMultimodalLM.from_pretrained(model_name, **qwen_kwargs)
+            model.eval()
+
+            param_count = sum(p.numel() for p in model.parameters()) / 1e9
+            print(f"   ✓ {param_count:.2f}B parameters loaded ({dtype_label}, multimodal)")
+            return FigLanguageModel(
+                model, tokenizer, model_name, backend="hf_multimodal"
+            )
+
         load_kwargs = {"torch_dtype": dtype, "low_cpu_mem_usage": True}
         try:
             load_kwargs["device_map"] = "auto" if gpu else "cpu"
