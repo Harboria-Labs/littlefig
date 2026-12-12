@@ -149,32 +149,90 @@ footer{display:none!important}
   <!-- ═══ TRAINING ═══ -->
   <div id="pg-train" class="page hidden flex-1 flex h-full">
     <div class="w-80 border-r border-white/5 overflow-y-auto p-5 space-y-5 shrink-0 light:border-zinc-200">
-      <div><h2 class="text-sm font-bold text-fig-500">Fine-tuning Studio</h2><p class="text-[11px] text-zinc-500 mt-0.5">FigQuant + FigKernel + 4 Training Tiers</p></div>
+      <div><h2 class="text-sm font-bold text-fig-500">Fine-tuning Studio</h2><p class="text-[11px] text-zinc-500 mt-0.5">Train a model from approved examples</p></div>
+      <details class="card space-y-3" open>
+        <summary class="cursor-pointer text-xs font-bold text-emerald-400">Start here · FiberDraft first-run guide</summary>
+        <div class="space-y-3 text-[11px] leading-relaxed text-zinc-400">
+          <p><strong class="text-zinc-200">What happens here?</strong> Little Fig starts with an existing base model, reads approved examples from FiberDraft, and adjusts the model so it can produce similar engineering answers. It does not train from the original PDF or VSDX directly; FiberDraft turns the reviewed project into <code>train.jsonl</code> first.</p>
+          <ol class="list-decimal pl-4 space-y-1.5">
+            <li>In FiberDraft, prepare the full engineering dataset and export the ZIP.</li>
+            <li>Extract the ZIP. Find <code>train.jsonl</code> inside it. Do not choose <code>validation.jsonl</code> or <code>test.jsonl</code> here.</li>
+            <li>Use <strong class="text-zinc-200">Choose train.jsonl</strong> below. Little Fig copies it to its own training workspace.</li>
+            <li>Choose a base model, leave Training Tier on <strong class="text-zinc-200">Auto</strong>, and start with the suggested settings below.</li>
+            <li>Watch the log and loss chart. The trained adapter/checkpoints are saved in the run output folder.</li>
+          </ol>
+          <div class="rounded-lg border border-white/10 p-3 space-y-1">
+            <div class="font-semibold text-zinc-200">A simple example of what the model learns</div>
+            <div class="text-zinc-500">Input from FiberDraft (simplified illustration)</div>
+            <pre class="whitespace-pre-wrap break-words rounded bg-black/20 p-2 text-[10px] text-zinc-300">Task: boq_generation
+Project: Sample fibre route
+Approved package: 2,500 m trench, specified cable and duct configuration
+Instruction: Generate the BoQ in FiberDraft's required format.</pre>
+            <div class="text-zinc-500">Approved answer</div>
+            <pre class="whitespace-pre-wrap break-words rounded bg-black/20 p-2 text-[10px] text-emerald-300">{"boqReport":{"items":[{"itemCode":"OSP-CAB-01","description":"Fibre cable","unit":"m","quantity":"approved project quantity"}]}}</pre>
+            <p class="text-zinc-500">The real dataset contains the full reviewed engineering inputs and outputs. This small example only shows the input → expected answer pattern.</p>
+          </div>
+          <p class="text-zinc-500"><strong class="text-zinc-300">Important:</strong> train only on <code>train.jsonl</code>. Keep validation and test files aside for checking the model after training.</p>
+        </div>
+      </details>
       <div class="card space-y-3">
         <div class="flex items-center justify-between"><span class="label mb-0">Model</span><span class="badge badge-green">FigQuant</span></div>
-        <div><label class="text-[11px] text-zinc-500">Base Model</label><input id="tr-model" class="input mt-1" placeholder="HF model ID…" value="TinyLlama/TinyLlama-1.1B-Chat-v1.0"></div>
-        <div><label class="text-[11px] text-zinc-500">Training Tier</label>
-          <select id="tr-tier" class="input mt-1"><option value="auto">Auto (based on RAM)</option><option value="streaming_lora">Tier 1: Streaming LoRA</option><option value="lisa">Tier 2: LISA</option><option value="mezo">Tier 3: MeZO</option><option value="lomo">Tier 4: LOMO</option></select>
+        <div>
+          <label class="text-[11px] text-zinc-500">Base Model · starting model</label>
+          <input id="tr-model" class="input mt-1" placeholder="Hugging Face model ID…" value="TinyLlama/TinyLlama-1.1B-Chat-v1.0">
+          <p class="mt-1 text-[10px] leading-relaxed text-zinc-500">This is the model Little Fig will adapt. It is not your dataset. Use a Hugging Face model ID or a compatible local model path.</p>
         </div>
-        <label class="flex items-center gap-2 text-[11px] text-zinc-400 cursor-pointer"><input type="checkbox" id="tr-ember" class="accent-fig-500">Enable Ember memory tokens</label>
+        <div>
+          <label class="text-[11px] text-zinc-500">Training Tier · how to update the model</label>
+          <select id="tr-tier" class="input mt-1"><option value="auto">Auto (recommended)</option><option value="streaming_lora">Tier 1: Streaming LoRA</option><option value="lisa">Tier 2: LISA</option><option value="mezo">Tier 3: MeZO</option><option value="lomo">Tier 4: LOMO</option></select>
+          <p class="mt-1 text-[10px] leading-relaxed text-zinc-500"><strong class="text-zinc-300">Auto</strong> lets Little Fig choose a training method. Keep it on Auto for your first FiberDraft run. The other tiers are advanced training strategies.</p>
+        </div>
+        <label class="flex items-start gap-2 text-[10px] leading-relaxed text-zinc-500 cursor-pointer"><input type="checkbox" id="tr-ember" class="mt-0.5 accent-fig-500">Enable Ember memory tokens <span>— leave off for FiberDraft engineering training. This is for Ember memory-operation datasets.</span></label>
       </div>
       <div class="card space-y-3">
-        <span class="label">Dataset</span>
-        <div><label class="text-[11px] text-zinc-500">HuggingFace Dataset</label><input id="tr-dataset" class="input mt-1" placeholder="tatsu-lab/alpaca"></div>
-        <div><label class="text-[11px] text-zinc-500">Or Local JSONL</label><input id="tr-local" class="input mt-1" placeholder="./data/my_data.jsonl"></div>
+        <span class="label">Training examples · the data to learn from</span>
+        <div class="space-y-1.5">
+          <label class="text-[11px] text-zinc-500">FiberDraft dataset (recommended)</label>
+          <input id="tr-file-input" type="file" accept=".jsonl,.json,application/json" class="hidden">
+          <button id="tr-file-btn" type="button" class="btn btn-primary w-full justify-center">Choose train.jsonl</button>
+          <div id="tr-file-status" class="text-[10px] leading-relaxed text-zinc-500">No file selected. Choose the <code>train.jsonl</code> extracted from the FiberDraft ZIP.</div>
+          <label class="block text-[10px] text-zinc-500" for="tr-local">Uploaded file path on this Little Fig server</label>
+          <input id="tr-local" class="input mt-1" placeholder="Select train.jsonl above, or enter a server-side path">
+          <p class="text-[10px] leading-relaxed text-zinc-500">The file is uploaded from your browser to Little Fig's server. A path on your personal computer cannot be read by a remote server unless you upload it here.</p>
+        </div>
+        <div class="border-t border-white/10 pt-3 space-y-1.5">
+          <label class="text-[11px] text-zinc-500">Alternative · Hugging Face dataset ID</label>
+          <input id="tr-dataset" class="input mt-1" placeholder="owner/dataset-name">
+          <p class="text-[10px] text-zinc-500">Use this only for a dataset hosted on Hugging Face. For FiberDraft, use the local train.jsonl file above.</p>
+        </div>
       </div>
       <div class="card space-y-3">
-        <span class="label">Parameters</span>
-        <div class="grid grid-cols-2 gap-2">
-          <div><label class="text-[11px] text-zinc-500">Epochs</label><input id="tr-epochs" type="number" class="input mt-1" value="3"></div>
-          <div><label class="text-[11px] text-zinc-500">Batch Size</label><input id="tr-batch" type="number" class="input mt-1" value="1"></div>
-          <div><label class="text-[11px] text-zinc-500">Learning Rate</label><input id="tr-lr" class="input mt-1" value="2e-4"></div>
-          <div><label class="text-[11px] text-zinc-500">Max Seq Length</label><input id="tr-seq" type="number" class="input mt-1" value="512"></div>
+        <span class="label">Training settings · first-run starting point</span>
+        <div>
+          <label class="text-[11px] text-zinc-500">Epochs · number of passes over the dataset</label>
+          <input id="tr-epochs" type="number" min="1" max="100" class="input mt-1" value="3">
+          <p class="mt-1 text-[10px] text-zinc-500">3 is a reasonable experiment setting. More epochs are not automatically better.</p>
+        </div>
+        <div>
+          <label class="text-[11px] text-zinc-500">Batch size · examples processed together</label>
+          <input id="tr-batch" type="number" min="1" max="128" class="input mt-1" value="1">
+          <p class="mt-1 text-[10px] text-zinc-500">Start at 1 to conserve memory. Increase only when the machine has enough memory.</p>
+        </div>
+        <div>
+          <label class="text-[11px] text-zinc-500">Learning rate · size of each learning update</label>
+          <input id="tr-lr" class="input mt-1" value="2e-4">
+          <p class="mt-1 text-[10px] text-zinc-500">Keep the default for the first run unless you have a reason to tune it.</p>
+        </div>
+        <div>
+          <label class="text-[11px] text-zinc-500">Max sequence length · maximum tokens per example</label>
+          <input id="tr-seq" type="number" min="128" max="32768" class="input mt-1" value="4096">
+          <p class="mt-1 text-[10px] text-zinc-500">Long CAD/geometry and BoQ examples need more tokens than short chat. Too small a value can cut off an answer; too large a value uses more memory. Check the log for truncation or length warnings.</p>
         </div>
         <details><summary class="text-[11px] text-zinc-500 cursor-pointer hover:text-zinc-300">Advanced: LoRA Settings</summary>
+          <p class="mt-2 text-[10px] leading-relaxed text-zinc-500">LoRA changes a small set of trainable adapter weights while keeping the base model mostly frozen. Leave these values as they are for the first run.</p>
           <div class="grid grid-cols-2 gap-2 mt-2">
-            <div><label class="text-[11px] text-zinc-500">Rank</label><input id="tr-rank" type="number" class="input mt-1" value="16"></div>
-            <div><label class="text-[11px] text-zinc-500">Alpha</label><input id="tr-alpha" type="number" class="input mt-1" value="32"></div>
+            <div><label class="text-[11px] text-zinc-500">Rank · adapter capacity</label><input id="tr-rank" type="number" class="input mt-1" value="16"></div>
+            <div><label class="text-[11px] text-zinc-500">Alpha · adapter scaling</label><input id="tr-alpha" type="number" class="input mt-1" value="32"></div>
           </div>
         </details>
       </div>
@@ -182,8 +240,13 @@ footer{display:none!important}
     </div>
     <div class="flex-1 flex flex-col p-5 min-w-0">
       <div class="flex items-center justify-between mb-3">
-        <span class="text-sm font-bold text-zinc-400">Training Monitor</span>
+        <div><span class="text-sm font-bold text-zinc-400">Training Monitor</span><p class="mt-1 text-[10px] text-zinc-500">Watch model loading, dataset loading, training progress and saved checkpoints here.</p></div>
         <div id="train-status" class="badge badge-amber">Ready</div>
+      </div>
+      <div class="card space-y-2">
+        <div class="text-xs font-semibold text-zinc-300">What am I looking at?</div>
+        <p class="text-[11px] leading-relaxed text-zinc-500"><strong class="text-zinc-300">Training loss</strong> measures how far the model's predicted answer is from the approved answer during training. It should generally trend downward, but a low training loss alone does not prove that the model can handle a new fibre project correctly.</p>
+        <p class="text-[11px] leading-relaxed text-zinc-500">After training, keep FiberDraft's <code>validation.jsonl</code> and <code>test.jsonl</code> aside and use them to check examples the model did not train on.</p>
       </div>
       <div class="card flex-1 flex items-center justify-center min-h-[200px]">
         <div id="chart-area" class="w-full h-full flex items-center justify-center text-zinc-600 text-xs">
@@ -745,15 +808,68 @@ async function loadCkpts(){try{const r=await fetch('/api/checkpoints');const d=a
 function connectTerm(){if(termWs&&termWs.readyState===WebSocket.OPEN)return;const p=location.protocol==='https:'?'wss':'ws';termWs=new WebSocket(`${p}://${location.host}/api/terminal`);termWs.onmessage=e=>{const d=JSON.parse(e.data);if(d.type==='log'){const el=document.createElement('div');el.textContent=d.content;$('#term').appendChild(el);$('#term').scrollTop=$('#term').scrollHeight}};termWs.onclose=()=>termWs=null}
 function runCmd(){const inp=$('#term-in'),cmd=inp.value.trim();if(!cmd)return;if(termWs&&termWs.readyState===WebSocket.OPEN)termWs.send(JSON.stringify({command:cmd}));inp.value=''}
 
+// ── Training dataset picker ──────────────────────────────────────────────────
+$('#tr-file-btn').onclick=()=>$('#tr-file-input').click();
+$('#tr-file-input').onchange=async()=>{
+  const file=$('#tr-file-input').files?.[0];
+  if(!file)return;
+  if(!/\\.(jsonl|json)$/i.test(file.name)){
+    $('#tr-file-status').textContent='Please choose a .jsonl or .json dataset file.';
+    $('#tr-file-status').className='text-[10px] text-red-400';
+    $('#tr-file-input').value='';
+    return;
+  }
+  const button=$('#tr-file-btn');
+  button.disabled=true;button.textContent='Uploading dataset…';
+  $('#tr-file-status').textContent='Copying '+file.name+' to the Little Fig server…';
+  $('#tr-file-status').className='text-[10px] text-zinc-400';
+  try{
+    const form=new FormData();form.append('file',file);
+    const response=await fetch('/api/upload',{method:'POST',body:form});
+    const data=await response.json();
+    if(!response.ok)throw new Error(data.detail||'Dataset upload failed');
+    $('#tr-local').value=data.path;
+    $('#tr-dataset').value='';
+    $('#tr-file-status').textContent='✓ '+data.filename+' uploaded · '+(data.size/1024/1024).toFixed(2)+' MB';
+    $('#tr-file-status').className='text-[10px] text-emerald-400';
+    button.textContent='Choose a different dataset';
+  }catch(error){
+    $('#tr-file-status').textContent='✗ '+(error?.message||String(error));
+    $('#tr-file-status').className='text-[10px] text-red-400';
+    button.textContent='Choose train.jsonl';
+  }finally{button.disabled=false}
+};
+$('#tr-dataset').addEventListener('input',()=>{
+  if($('#tr-dataset').value.trim()){
+    $('#tr-local').value='';
+    $('#tr-file-input').value='';
+    $('#tr-file-status').textContent='Hugging Face dataset selected. Local JSONL is cleared.';
+    $('#tr-file-status').className='text-[10px] text-zinc-500';
+    $('#tr-file-btn').textContent='Choose train.jsonl';
+  }
+});
+$('#tr-local').addEventListener('input',()=>{
+  if($('#tr-local').value.trim()){
+    $('#tr-dataset').value='';
+    $('#tr-file-status').textContent='Local dataset path selected.';
+    $('#tr-file-status').className='text-[10px] text-zinc-500';
+  }
+});
+
 // ── Training ─────────────────────────────────────────────────────────────────
 $('#train-btn').onclick=async()=>{
   const btn=$('#train-btn');btn.disabled=true;btn.textContent='⏳ Training...';
   $('#train-status').className='badge badge-amber';$('#train-status').textContent='Training';
   const body={model_id:$('#tr-model').value,tier:$('#tr-tier').value,dataset:$('#tr-dataset').value,
-    local_file:$('#tr-local').value,epochs:$('#tr-epochs').value,batch_size:$('#tr-batch').value,
+    local_file:$('#tr-local').value,project_name:'FiberDraft Engineering Model',epochs:$('#tr-epochs').value,batch_size:$('#tr-batch').value,
     learning_rate:$('#tr-lr').value,max_seq_length:$('#tr-seq').value,lora_r:$('#tr-rank').value,
     lora_alpha:$('#tr-alpha').value,ember_mode:$('#tr-ember').checked};
-  try{const r=await fetch('/api/train/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  try{
+    if(!body.model_id.trim())throw new Error('Enter a base model ID first.');
+    if(!body.local_file.trim()&&!body.dataset.trim()&&!body.ember_mode)throw new Error('Choose the FiberDraft train.jsonl file above or enter a Hugging Face dataset ID.');
+    if(body.local_file.trim()&&body.dataset.trim())throw new Error('Choose one dataset source only: local JSONL or Hugging Face dataset.');
+    if(Number(body.epochs)<1||Number(body.batch_size)<1||Number(body.max_seq_length)<128)throw new Error('Check training settings: epochs and batch size must be at least 1, and max sequence length must be at least 128.');
+    const r=await fetch('/api/train/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     const d=await r.json();if(!r.ok)throw new Error(d.detail||'Failed');
     $('#train-log').innerHTML='<div class="text-fig-400">✓ Training started for '+body.model_id+'</div>';
     const poll=setInterval(async()=>{try{const s=await(await fetch('/api/train/status')).json();
