@@ -347,21 +347,21 @@ class FigTrainer:
             )
     
     def _tokenize_messages(self, examples, tokenizer, max_length):
-        """Tokenize chat messages while supervising assistant content only.
+        """Tokenize chat messages and supervise assistant content only.
 
-        Prefer the tokenizer's native assistant-token mask. When the chat template
-        does not expose one, use fast-tokenizer character offsets to mask every
-        assistant message body. This prevents SFT from learning to reproduce the
-        user/system prompt as if it were the desired answer.
+        Reports examples that reach the sequence limit so long engineering
+        answers (such as complete CAD scene graphs) are not silently mistaken
+        for fully represented targets.
         """
         tokenized = []
-        for ex in examples:
+        limit_hits = []
+        for example_index, ex in enumerate(examples, start=1):
             messages = ex["messages"]
             enc = None
             assistant_mask = None
 
-            # Newer Transformers tokenizers can return a generation/assistant mask
-            # when the chat template marks assistant spans with {% generation %}.
+            # Prefer the tokenizer's native assistant-token mask when the chat
+            # template marks assistant spans with {% generation %}.
             try:
                 candidate = tokenizer.apply_chat_template(
                     messages,
@@ -429,9 +429,11 @@ class FigTrainer:
                         "Cannot safely tokenize chat messages: no assistant mask or offset mapping returned."
                     )
                 assistant_mask = [
-                    bool(end > start and any(start < span_end and end > span_start
-                                              for span_start, span_end in spans))
-                    for start, end in offsets
+                    bool(token_end > token_start and any(
+                        token_start < span_end and token_end > span_start
+                        for span_start, span_end in spans
+                    ))
+                    for token_start, token_end in offsets
                 ]
 
             input_ids = list(enc["input_ids"])
@@ -445,7 +447,22 @@ class FigTrainer:
                     "Check message roles/content and the tokenizer chat template."
                 )
 
+            if len(input_ids) >= max_length:
+                metadata = ex.get("metadata", {}) if isinstance(ex, dict) else {}
+                identifier = metadata.get("pair_id") if isinstance(metadata, dict) else None
+                limit_hits.append(str(identifier or f"example #{example_index}"))
+
             tokenized.append({"input_ids": input_ids, "labels": labels})
+
+        if limit_hits:
+            shown = ", ".join(limit_hits[:8])
+            extra = f" (and {len(limit_hits) - 8} more)" if len(limit_hits) > 8 else ""
+            print(
+                f"⚠ {len(limit_hits)}/{len(examples)} chat examples reached max_seq_length={max_length}. "
+                f"The prompt or assistant answer may have been truncated. Examples: {shown}{extra}. "
+                "Increase Max Sequence Length if the model context and available memory allow, then reload the dataset."
+            )
+
         return tokenized
     
     def _tokenize_instruction(self, examples, tokenizer, max_length):
